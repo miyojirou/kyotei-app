@@ -245,24 +245,25 @@ def get_racelist(jcd, rno, date_str):
         })
     return pd.DataFrame(data), formation_str
 
-if run_btn:
-    date_str = date.strftime("%Y%m%d")
-    with st.spinner("全データを取得中..."):
-        df, formation_str = get_racelist(jcd, rno, date_str)
-        result_data = get_raceresult(jcd, rno, date_str)
+def show_all(df, formation_str, result_data):
+    ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
+    top1 = int(ranked.loc[0, "枠"])
+    top2 = int(ranked.loc[1, "枠"])
+    top3 = int(ranked.loc[2, "枠"])
 
-    if isinstance(df, str) and df == "TIMEOUT":
-        st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
-    elif df is not None:
-        ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
-        top1 = int(ranked.loc[0, "枠"])
-        top2 = int(ranked.loc[1, "枠"])
-        top3 = int(ranked.loc[2, "枠"])
+    st.subheader("🎯 AI推奨フォーカス")
+    if formation_str:
+        st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
+    st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
 
-        st.subheader("🎯 AI推奨フォーカス")
-        if formation_str:
-            st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
-        st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
+    st.subheader("🏁 レース結果（検証用）")
+    if result_data is not None:
+        o3 = result_data["order_3t"]
+        km = result_data["kimarite"]
+        p3 = result_data["pay_3t"]
+        p2 = result_data["pay_2t"]
+        st.write(f"🏆 **確定着順:** {o3}（決まり手: {km}）　｜　**3連単:** {p3}　｜　**2連単:** {p2}")
+    else:
+        st.write("⏳ レース確定前（または未開催）のため、結果はまだありません。")
 
-        st.subheader("🏁 レース結果（検証用）")
-        if result_data is not None:
+    st.subheader("📊 出走表＆予想スコア")
