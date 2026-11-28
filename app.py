@@ -36,7 +36,7 @@ def fetch_soup(url):
     }
     for _ in range(2):
         try:
-            time.sleep(0.6)
+            time.sleep(0.5)
             res = requests.get(url, headers=headers, timeout=25)
             res.encoding = res.apparent_encoding
             return BeautifulSoup(res.text, "html.parser")
