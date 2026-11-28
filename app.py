@@ -27,9 +27,13 @@ date = st.date_input("開催日", datetime.date.today())
 def get_racelist(jcd, rno, date_str):
     url = f"https://boatrace.jp{rno}&jcd={jcd}&hd={date_str}"
     headers = {"User-Agent": "Mozilla/5.0"}
-    res = requests.get(url, headers=headers)
-    res.encoding = res.apparent_encoding
-    soup = BeautifulSoup(res.text, "html.parser")
+    try:
+        res = requests.get(url, headers=headers, timeout=10)
+        res.encoding = res.apparent_encoding
+        soup = BeautifulSoup(res.text, "html.parser")
+    except Exception as e:
+        st.error(f"通信エラーが発生しました: {e}")
+        return None
     
     tbodies = soup.select("div.table1 table tbody")
     if len(tbodies) < 6:
@@ -44,8 +48,8 @@ def get_racelist(jcd, rno, date_str):
         
         tds = tbody.select("td.is-lineH2")
         try:
-            win_rate = float(tds[0].text.strip().split()[0])
-            motor_rate = float(tds[1].text.strip().split()[1].replace("%", ""))
+            win_rate = float(tds.text.strip().split())
+            motor_rate = float(tds.text.strip().split().replace("%", ""))
         except Exception:
             win_rate = 5.0
             motor_rate = 30.0
@@ -81,4 +85,4 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         st.subheader("📊 出走表＆予想スコア")
         st.dataframe(df, hide_index=True, use_container_width=True)
     else:
-        st.error("データが見つかりませんでした。開催日やレース番号を確認してください。")
+        st.warning("データが見つかりませんでした。本日開催している競艇場とレース番号を選んで試してみてください。")
