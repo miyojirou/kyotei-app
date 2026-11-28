@@ -259,11 +259,10 @@ if run_btn:
         top2 = int(ranked.loc[1, "枠"])
         top3 = int(ranked.loc[2, "枠"])
 
-        left_col, right_col = st.columns(2)
-        with left_col:
-            st.subheader("🎯 AI推奨フォーカス")
-            if formation_str:
-                st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
-            st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
-            st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
+        st.subheader("🎯 AI推奨フォーカス")
+        if formation_str:
+            st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
+        st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}　｜　**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
 
+        st.subheader("🏁 レース結果（検証用）")
+        if result_data is not None:
