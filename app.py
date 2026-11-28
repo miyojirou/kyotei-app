@@ -28,8 +28,22 @@ def get_racelist(jcd, rno, date_str):
     domain = "www." + "boatrace" + ".jp"
     path = "/owpc/pc/race/racelist"
     url = f"https://{domain}{path}?rno={rno}&jcd={jcd}&hd={date_str}"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    res = requests.get(url, headers=headers, timeout=10)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "ja,en-US;q=0.9,en;q=0.8"
+    }
+    
+    res = None
+    for _ in range(2):
+        try:
+            res = requests.get(url, headers=headers, timeout=25)
+            break
+        except Exception:
+            time.sleep(2)
+            
+    if res is None:
+        return "TIMEOUT"
+        
     res.encoding = res.apparent_encoding
     soup = BeautifulSoup(res.text, "html.parser")
     
@@ -51,25 +65,24 @@ def get_racelist(jcd, rno, date_str):
         motor_rate = 30.0
         avg_st = 0.17
         
-        if len(tds) >= 5:
-            # 平均ST（tdsの3行目に「0.15」の形式で入っている）
+        if len(tds) >= 4:
+            # tds: F/L/平均ST
             nums_st = re.findall(r"0\.\d{2}", tds.text)
             if nums_st:
                 avg_st = float(nums_st)
                 
-            # 全国勝率（tdsの1行目）
+            # tds: 全国勝率・2連率・3連率
             nums_win = re.findall(r"\d+\.\d+", tds.text)
             if nums_win:
                 win_rate = float(nums_win)
                 
-            # モーター2連率（tdsの2行目）
+            # tds: モーター番号・2連率・3連率
             nums_motor = re.findall(r"\d+\.\d+", tds.text)
             if len(nums_motor) >= 2:
                 motor_rate = float(nums_motor)
             elif nums_motor:
                 motor_rate = float(nums_motor)
                 
-        # 平均ST補正（0.17を基準に、0.01速いごとに+0.3点）
         st_bonus = (0.17 - avg_st) * 30.0
         score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i] + st_bonus, 2)
         
@@ -85,10 +98,12 @@ def get_racelist(jcd, rno, date_str):
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("公式データを取得中..."):
-        time.sleep(1)
+    with st.spinner("公式データを取得中（最大25秒ほどかかります）..."):
         df = get_racelist(jcd, rno, date_str)
-    if df is not None:
+        
+    if isinstance(df, str) and df == "TIMEOUT":
+        st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
+    elif df is not None:
         ranked = df.sort_values(by="予想スコア", ascending=False).reset_index(drop=True)
         top1 = int(ranked.loc[0, "枠"])
         top2 = int(ranked.loc[1, "枠"])
