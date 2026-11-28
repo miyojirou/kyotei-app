@@ -179,13 +179,20 @@ def get_racelist(jcd, rno, date_str):
     tenji_map, course_map, formation_str = get_beforeinfo(jcd, rno, date_str)
     data = []
     course_bonus = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
+    rank_bonus_map = {"A1": 1.2, "A2": 0.6, "B1": 0.0, "B2": -0.8}
 
     for i, tbody in enumerate(tbodies[:6]):
         waku = i + 1
+        row_all_txt = tbody.get_text(" ", strip=True)
+
         name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
         name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{waku}"
 
-        toban_m = re.search(r"\b\d{4}\b", tbody.get_text(" ", strip=True))
+        # 級別の抽出（A1, A2, B1, B2）
+        rank_m = re.search(r"\b(A1|A2|B1|B2)\b", row_all_txt)
+        r_class = rank_m.group(1) if rank_m else "B1"
+
+        toban_m = re.search(r"\b\d{4}\b", row_all_txt)
         toban = toban_m.group(0) if toban_m else ""
         zenken = zenken_map.get(toban)
         tenji = tenji_map.get(waku)
@@ -213,13 +220,22 @@ def get_racelist(jcd, rno, date_str):
         st_bonus = (0.17 - avg_st) * 30.0
         zenken_bonus = (6.75 - zenken) * 15.0 if zenken is not None else 0.0
         tenji_bonus = (6.75 - tenji) * 25.0 if tenji is not None else 0.0
+        r_bonus = rank_bonus_map.get(r_class, 0.0)
         c_bonus = course_bonus[actual_course - 1] if 1 <= actual_course <= 6 else course_bonus[i]
-        score = round(win_rate * 1.5 + (motor_rate * 0.1) + c_bonus + st_bonus + zenken_bonus + tenji_bonus, 2)
+
+        # 能力指数（コース有利度を除いた選手＋機力の地力指数・100点基準換算）
+        power_raw = win_rate * 1.5 + (motor_rate * 0.1) + r_bonus + st_bonus + zenken_bonus + tenji_bonus
+        ability_index = round(power_raw * 4.5, 1)
+
+        # 総合予想スコア（能力＋コース有利度）
+        score = round(power_raw + c_bonus, 2)
 
         data.append({
             "枠": waku,
             "展進": f"{actual_course}コ" if waku in course_map else "-",
+            "級": r_class,
             "選手名": name,
+            "能力指数": ability_index,
             "展示": f"{tenji:.2f}" if tenji is not None else "-",
             "モーター": f"{motor_rate}%",
             "前検": f"{zenken:.2f}" if zenken is not None else "-",
@@ -250,15 +266,3 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
 
         st.subheader("🏁 レース結果（検証用）")
-        if result_data is not None:
-            c1, c2, c3 = st.columns(3)
-            c1.metric("確定着順", result_data["order_3t"], f"決まり手: {result_data['kimarite']}")
-            c2.metric("3連単 払戻", result_data["pay_3t"])
-            c3.metric("2連単 払戻", result_data["pay_2t"])
-        else:
-            st.caption("⏳ レース確定前（または未開催）のため、結果はまだありません。")
-
-        st.subheader("📊 出走表＆予想スコア")
-        st.dataframe(df, hide_index=True, use_container_width=True)
-    else:
-        st.warning("データが見つかりませんでした。開催日やレース番号を確認してください。")
