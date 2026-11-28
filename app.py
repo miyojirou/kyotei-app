@@ -1,4 +1,84 @@
-streamlit
-requests
-beautifulsoup4
-pandas
+import streamlit as st
+import requests
+from bs4 import BeautifulSoup
+import pandas as pd
+import datetime
+import time
+
+st.set_page_config(page_title="自分専用 競艇予想", layout="centered")
+
+st.title("🚤 自分専用 競艇予想AI")
+
+VENUES = {
+    "01": "桐生", "02": "戸田", "03": "江戸川", "04": "平和島", "05": "多摩川", "06": "浜名湖",
+    "07": "蒲郡", "08": "常滑", "09": "津", "10": "三国", "11": "びわこ", "12": "住之江",
+    "13": "尼崎", "14": "鳴門", "15": "丸亀", "16": "児島", "17": "宮島", "18": "徳山",
+    "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村"
+}
+
+col1, col2 = st.columns(2)
+with col1:
+    jcd = st.selectbox("競艇場", list(VENUES.keys()), format_func=lambda x: f"{x}: {VENUES[x]}", index=14)
+with col2:
+    rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
+
+date = st.date_input("開催日", datetime.date.today())
+
+def get_racelist(jcd, rno, date_str):
+    url = f"https://boatrace.jp{rno}&jcd={jcd}&hd={date_str}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    res = requests.get(url, headers=headers)
+    res.encoding = res.apparent_encoding
+    soup = BeautifulSoup(res.text, "html.parser")
+    
+    tbodies = soup.select("div.table1 table tbody")
+    if len(tbodies) < 6:
+        return None
+    
+    data = []
+    course_bonus = [3.0, 1.2, 1.0, 0.8, 0.4, 0.2]
+    
+    for i, tbody in enumerate(tbodies[:6]):
+        name_el = tbody.select_one("div.is-fs18 a")
+        name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{i+1}"
+        
+        tds = tbody.select("td.is-lineH2")
+        try:
+            win_rate = float(tds[0].text.strip().split()[0])
+            motor_rate = float(tds[1].text.strip().split()[1].replace("%", ""))
+        except Exception:
+            win_rate = 5.0
+            motor_rate = 30.0
+            
+        score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i], 2)
+        
+        data.append({
+            "枠": i + 1,
+            "選手名": name,
+            "全国勝率": win_rate,
+            "モーター2連率": f"{motor_rate}%",
+            "予想スコア": score
+        })
+        
+    return pd.DataFrame(data)
+
+if st.button("予想を実行する", type="primary", use_container_width=True):
+    date_str = date.strftime("%Y%m%d")
+    with st.spinner("公式データを取得中..."):
+        time.sleep(1)
+        df = get_racelist(jcd, rno, date_str)
+        
+    if df is not None:
+        ranked = df.sort_values(by="予想スコア", ascending=False).reset_index(drop=True)
+        top1 = int(ranked.loc[0, "枠"])
+        top2 = int(ranked.loc[1, "枠"])
+        top3 = int(ranked.loc[2, "枠"])
+        
+        st.subheader("🎯 AI推奨フォーカス")
+        st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
+        st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
+        
+        st.subheader("📊 出走表＆予想スコア")
+        st.dataframe(df, hide_index=True, use_container_width=True)
+    else:
+        st.error("データが見つかりませんでした。開催日やレース番号を確認してください。")
