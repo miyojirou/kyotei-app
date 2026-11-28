@@ -26,6 +26,11 @@ with col3:
 
 run_btn = st.button("予想を実行する", type="primary", use_container_width=True)
 
+def clean_str(s):
+    if not s:
+        return "-"
+    return re.sub(r"\s+", " ", str(s)).strip()
+
 def fetch_soup(url):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -52,10 +57,10 @@ def get_zenken_map(jcd, date_str):
     for tr in soup.select("div.table1 table tbody tr"):
         tds = tr.select("td")
         if len(tds) >= 5:
-            row_text = tr.get_text(" ", strip=True)
+            row_text = clean_str(tr.get_text(" ", strip=True))
             toban_m = re.search(r"\b\d{4}\b", row_text)
             last_td = tds.pop()
-            time_m = re.search(r"\b\.\d{2}\b", last_td.get_text(strip=True))
+            time_m = re.search(r"\b\.\d{2}\b", clean_str(last_td.get_text(strip=True)))
             if toban_m and time_m:
                 zenken_map[toban_m.group(0)] = float(time_m.group(0))
     return zenken_map
@@ -74,7 +79,7 @@ def get_beforeinfo(jcd, rno, date_str):
     if len(tbodies) < 6:
         tbodies = [tb for tb in soup.select("div.table1 table tbody") if len(tb.select("td")) >= 5]
     for i, tbody in enumerate(tbodies[:6]):
-        row_txt = tbody.get_text(" ", strip=True)
+        row_txt = clean_str(tbody.get_text(" ", strip=True))
         tenji_m = re.search(r"\b\.\d{2}\b", row_txt)
         if tenji_m:
             tenji_map[i + 1] = float(tenji_m.group(0))
@@ -126,7 +131,7 @@ def get_raceresult(jcd, rno, date_str):
         tds = tr.select("td")
         if len(tds) >= 2:
             _, td_waku, *_ = tds
-            w_txt = td_waku.get_text(strip=True)
+            w_txt = clean_str(td_waku.get_text(strip=True))
             if w_txt.isdigit():
                 top3_waku.append(int(w_txt))
 
@@ -138,30 +143,32 @@ def get_raceresult(jcd, rno, date_str):
     kimarite = "-"
 
     for tr in soup.select("div.table1 table tbody tr"):
-        row_txt = tr.get_text(" ", strip=True)
+        row_txt = clean_str(tr.get_text(" ", strip=True))
         if "3連単" in row_txt and pay_3t == "-":
-            yen_m = re.search(r"([\d,]+)", row_txt.replace("3連単", ""))
+            yen_m = re.search(r"(\d[\d,]*)", row_txt.replace("3連単", ""))
             if yen_m:
                 pay_3t = f"{yen_m.group(1)}円"
         elif "2連単" in row_txt and pay_2t == "-":
-            yen_m = re.search(r"([\d,]+)", row_txt.replace("2連単", ""))
+            yen_m = re.search(r"(\d[\d,]*)", row_txt.replace("2連単", ""))
             if yen_m:
                 pay_2t = f"{yen_m.group(1)}円"
 
     for tbl in soup.select("div.table1 table"):
         if "決まり手" in tbl.get_text():
             td_k = tbl.select_one("tbody td")
-            if td_k and td_k.get_text(strip=True):
-                kimarite = td_k.get_text(strip=True)
+            if td_k:
+                k_val = clean_str(td_k.get_text(strip=True))
+                if k_val:
+                    kimarite = k_val
                 break
 
     w1, w2, w3 = top3_waku
     return {
         "order_3t": f"{w1}-{w2}-{w3}",
         "order_2t": f"{w1}-{w2}",
-        "pay_3t": pay_3t,
-        "pay_2t": pay_2t,
-        "kimarite": kimarite
+        "pay_3t": clean_str(pay_3t),
+        "pay_2t": clean_str(pay_2t),
+        "kimarite": clean_str(kimarite)
     }
 
 def get_racelist(jcd, rno, date_str):
@@ -185,10 +192,10 @@ def get_racelist(jcd, rno, date_str):
 
     for i, tbody in enumerate(tbodies[:6]):
         waku = i + 1
-        row_all_txt = tbody.get_text(" ", strip=True)
+        row_all_txt = clean_str(tbody.get_text(" ", strip=True))
 
         name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
-        name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{waku}"
+        name = clean_str(name_el.text.replace("\u3000", " ")) if name_el else f"選手{waku}"
 
         rank_m = re.search(r"\b(A1|A2|B1|B2)\b", row_all_txt)
         r_class = rank_m.group(1) if rank_m else "B1"
@@ -206,15 +213,15 @@ def get_racelist(jcd, rno, date_str):
 
         if len(tds) >= 4:
             td0, td1, _, td3, *_ = tds
-            nums_st = re.findall(r"0\.\d{2}", td0.get_text(" ", strip=True))
+            nums_st = re.findall(r"0\.\d{2}", clean_str(td0.get_text(" ", strip=True)))
             if nums_st:
                 avg_st = float(nums_st.pop(0))
 
-            nums_win = re.findall(r"\d+\.\d+", td1.get_text(" ", strip=True))
+            nums_win = re.findall(r"\d+\.\d+", clean_str(td1.get_text(" ", strip=True)))
             if nums_win:
                 win_rate = float(nums_win.pop(0))
 
-            nums_motor = re.findall(r"\d+\.\d+", td3.get_text(" ", strip=True))
+            nums_motor = re.findall(r"\d+\.\d+", clean_str(td3.get_text(" ", strip=True)))
             if nums_motor:
                 motor_rate = float(nums_motor.pop(0))
 
@@ -259,9 +266,3 @@ if run_btn:
 
         st.subheader("🎯 AI推奨フォーカス")
         if formation_str:
-            st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
-        st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
-
-        st.subheader("🏁 レース結果（検証用）")
-        if result_data is not None:
-            o3 = result_data["order_3t"]
