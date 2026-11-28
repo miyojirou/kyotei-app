@@ -142,13 +142,13 @@ def get_raceresult(jcd, rno, date_str):
     for tr in soup.select("div.table1 table tbody tr"):
         row_txt = tr.get_text(" ", strip=True)
         if "3連単" in row_txt and pay_3t == "-":
-            yen_m = re.search(r"¥[\d,]+", row_txt)
+            yen_m = re.search(r"¥([\d,]+)", row_txt)
             if yen_m:
-                pay_3t = yen_m.group(0)
+                pay_3t = f"{yen_m.group(1)}円"
         elif "2連単" in row_txt and pay_2t == "-":
-            yen_m = re.search(r"¥[\d,]+", row_txt)
+            yen_m = re.search(r"¥([\d,]+)", row_txt)
             if yen_m:
-                pay_2t = yen_m.group(0)
+                pay_2t = f"{yen_m.group(1)}円"
 
     for tbl in soup.select("div.table1 table"):
         if "決まり手" in tbl.get_text():
