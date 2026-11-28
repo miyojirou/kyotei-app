@@ -221,10 +221,10 @@ def get_racelist(jcd, rno, date_str):
             "展進": f"{actual_course}コ" if waku in course_map else "-",
             "選手名": name,
             "展示": f"{tenji:.2f}" if tenji is not None else "-",
+            "モーター": f"{motor_rate}%",
             "前検": f"{zenken:.2f}" if zenken is not None else "-",
             "平均ST": f"{avg_st:.2f}",
             "勝率": win_rate,
-            "モーター": f"{motor_rate}%",
             "スコア": score
         })
     return pd.DataFrame(data), formation_str
