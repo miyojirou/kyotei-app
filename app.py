@@ -245,16 +245,6 @@ def get_racelist(jcd, rno, date_str):
         })
     return pd.DataFrame(data), formation_str
 
-def render_result_box(result_data):
-    if result_data is None:
-        st.info("⏳ レース確定前（または未開催）のため、結果はまだありません。")
-        return
-    o3 = result_data["order_3t"]
-    km = result_data["kimarite"]
-    p3 = result_data["pay_3t"]
-    p2 = result_data["pay_2t"]
-    st.warning(f"**確定着順:** {o3}（決まり手: {km}） ｜ **3連単:** {p3} ｜ **2連単:** {p2}")
-
 if run_btn:
     date_str = date.strftime("%Y%m%d")
     with st.spinner("全データを取得中..."):
@@ -270,3 +260,10 @@ if run_btn:
         top3 = int(ranked.loc[2, "枠"])
 
         st.subheader("🎯 AI推奨フォーカス")
+        if formation_str:
+            st.write(f"🚩 **スタート展示 進入隊形:** {formation_str}")
+        st.success(f"3連単 本線: {top1}-{top2}-{top3} / {top1}-{top3}-{top2}   |   2連単 抑え: {top1}-{top2} / {top1}-{top3}")
+
+        st.subheader("🏁 レース結果（検証用）")
+        if result_data is not None:
+            o3 = result_data["order_3t"]
