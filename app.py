@@ -25,13 +25,13 @@ with col2:
 date = st.date_input("開催日", datetime.date.today())
 
 def get_racelist(jcd, rno, date_str):
-domain = "www." + "boatrace" + ".jp"
-    path = "/owpc/pc/race/racelist"
-    url = f"https://{domain}{path}?rno={rno}&jcd={jcd}&hd={date_str}"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    res = requests.get(url, headers=headers, timeout=10)
-    res.encoding = res.apparent_encoding
-    soup = BeautifulSoup(res.text, "html.parser")
+    domain = "www." + "boatrace" + ".jp"
+        path = "/owpc/pc/race/racelist"
+        url = f"https://{domain}{path}?rno={rno}&jcd={jcd}&hd={date_str}"
+        headers = {"User-Agent": "Mozilla/5.0"}
+        res = requests.get(url, headers=headers, timeout=10)
+        res.encoding = res.apparent_encoding
+        soup = BeautifulSoup(res.text, "html.parser")
 
 
     soup = BeautifulSoup(res.text, "html.parser")
