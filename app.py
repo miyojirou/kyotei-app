@@ -50,7 +50,8 @@ def get_zenken_map(jcd, date_str):
         if len(tds) >= 5:
             row_text = tr.get_text(" ", strip=True)
             toban_m = re.search(r"\b\d{4}\b", row_text)
-            time_m = re.search(r"\b\.\d{2}\b", tds[-1].get_text(strip=True))
+            last_td = tds.pop()
+            time_m = re.search(r"\b[67]\.\d{2}\b", last_td.get_text(strip=True))
             if toban_m and time_m:
                 zenken_map[toban_m.group(0)] = float(time_m.group(0))
     return zenken_map
@@ -65,16 +66,15 @@ def get_beforeinfo(jcd, rno, date_str):
     if soup is None:
         return tenji_map, course_map, formation_str
 
-    # 展示タイムの取得
     tbodies = soup.select("tbody.is-fs12")
     for i, tbody in enumerate(tbodies[:6]):
         tds = tbody.select("td")
         if len(tds) >= 5:
-            tenji_m = re.search(r"\b\.\d{2}\b", tds.get_text(strip=True))
+            _, _, _, _, td4, *_ = tds
+            tenji_m = re.search(r"\b[67]\.\d{2}\b", td4.get_text(strip=True))
             if tenji_m:
                 tenji_map[i + 1] = float(tenji_m.group(0))
 
-    # スタート展示の進入コース取得
     st_rows = soup.select("div.table1 table.is-w495 tbody tr")
     if len(st_rows) >= 6:
         slow_list = []
@@ -84,13 +84,12 @@ def get_beforeinfo(jcd, rno, date_str):
             if waku_el and waku_el.text.strip().isdigit():
                 waku_num = int(waku_el.text.strip())
                 course_map[waku_num] = idx + 1
-                # スローとダッシュの境界判定（下線クラスがある場合）
                 td_el = tr.select_one("td")
                 td_class = " ".join(td_el.get("class", [])) if td_el else ""
                 if len(dash_list) == 0:
                     slow_list.append(str(waku_num))
                     if "is-borderBottom" in td_class or "border" in td_class.lower():
-                        dash_list.append("") # ダッシュ開始フラグ
+                        dash_list.append("")
                 else:
                     dash_list.append(str(waku_num))
         dash_clean = [x for x in dash_list if x != ""]
@@ -136,17 +135,18 @@ def get_racelist(jcd, rno, date_str):
         avg_st = 0.17
 
         if len(tds) >= 4:
-            nums_st = re.findall(r"0\.\d{2}", tds.get_text(" ", strip=True))
+            td0, td1, _, td3, *_ = tds
+            nums_st = re.findall(r"0\.\d{2}", td0.get_text(" ", strip=True))
             if nums_st:
-                avg_st = float(nums_st)
+                avg_st = float(nums_st.pop(0))
 
-            nums_win = re.findall(r"\d+\.\d+", tds.get_text(" ", strip=True))
+            nums_win = re.findall(r"\d+\.\d+", td1.get_text(" ", strip=True))
             if nums_win:
-                win_rate = float(nums_win)
+                win_rate = float(nums_win.pop(0))
 
-            nums_motor = re.findall(r"\d+\.\d+", tds.get_text(" ", strip=True))
+            nums_motor = re.findall(r"\d+\.\d+", td3.get_text(" ", strip=True))
             if nums_motor:
-                motor_rate = float(nums_motor)
+                motor_rate = float(nums_motor.pop(0))
 
         st_bonus = (0.17 - avg_st) * 30.0
         zenken_bonus = (6.75 - zenken) * 15.0 if zenken is not None else 0.0
