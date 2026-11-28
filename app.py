@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 import pandas as pd
 import datetime
 import time
+import re
 
 st.set_page_config(page_title="自分専用 競艇予想", layout="centered")
 st.title("🚤 自分専用 競艇予想AI")
@@ -31,21 +32,38 @@ def get_racelist(jcd, rno, date_str):
     res = requests.get(url, headers=headers, timeout=10)
     res.encoding = res.apparent_encoding
     soup = BeautifulSoup(res.text, "html.parser")
-    tbodies = soup.select("div.table1 table tbody")
+    
+    tbodies = soup.select("tbody.is-fs12")
+    if len(tbodies) < 6:
+        tbodies = [tb for tb in soup.select("div.table1 table tbody") if len(tb.select("td")) >= 5]
     if len(tbodies) < 6:
         return None
+        
     data = []
     course_bonus = [3.0, 1.2, 1.0, 0.8, 0.4, 0.2]
+    
     for i, tbody in enumerate(tbodies[:6]):
-        name_el = tbody.select_one("div.is-fs18 a")
+        # 選手名の取得
+        name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
         name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{i+1}"
+        
+        # セル内の数値をすべて抽出
         tds = tbody.select("td.is-lineH2")
-        try:
-            win_rate = float(tds[0].text.strip().split()[0])
-            motor_rate = float(tds[2].text.strip().split()[1].replace("%", ""))
-        except Exception:
-            win_rate = 5.0
-            motor_rate = 30.0
+        win_rate = 5.0
+        motor_rate = 30.0
+        
+        if len(tds) >= 5:
+            # 全国勝率（通常tds[1]の1行目）
+            nums_win = re.findall(r"\d+\.\d+", tds[1].text)
+            if nums_win:
+                win_rate = float(nums_win[0])
+            # モーター2連率（通常tds[3]の2行目）
+            nums_motor = re.findall(r"\d+\.\d+", tds[3].text)
+            if len(nums_motor) >= 2:
+                motor_rate = float(nums_motor[1])
+            elif nums_motor:
+                motor_rate = float(nums_motor[0])
+                
         score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i], 2)
         data.append({
             "枠": i + 1,
