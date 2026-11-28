@@ -7,6 +7,16 @@ import time
 import re
 
 st.set_page_config(page_title="自分専用 競艇予想", layout="centered")
+
+# 画面の余白を詰めて1画面に収まりやすくするCSS
+st.markdown("""
+<style>
+.block-container { padding-top: 1.5rem; padding-bottom: 1rem; }
+h1 { font-size: 1.6rem !important; margin-bottom: 0.5rem !important; }
+h3 { font-size: 1.15rem !important; margin-top: 0.6rem !important; margin-bottom: 0.3rem !important; }
+</style>
+""", unsafe_allow_html=True)
+
 st.title("🚤 自分専用 競艇予想AI")
 
 VENUES = {
@@ -16,13 +26,13 @@ VENUES = {
     "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村"
 }
 
-col1, col2 = st.columns(2)
+col1, col2, col3 = st.columns([2, 1.5, 2])
 with col1:
-    jcd = st.selectbox("競艇場", list(VENUES.keys()), format_func=lambda x: f"{x}: {VENUES[x]}", index=14)
+    jcd = st.selectbox("競艇場", list(VENUES.keys()), format_func=lambda x: f"{x}:{VENUES[x]}", index=14)
 with col2:
-    rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
-
-date = st.date_input("開催日", datetime.date.today())
+    rno = st.selectbox("R", range(1, 13), format_func=lambda x: f"{x}R")
+with col3:
+    date = st.date_input("開催日", datetime.date.today() - datetime.timedelta(days=1) if datetime.datetime.now().hour < 8 else datetime.date.today())
 
 def fetch_soup(url):
     headers = {
@@ -32,12 +42,12 @@ def fetch_soup(url):
     }
     for _ in range(2):
         try:
-            time.sleep(0.8) # 連続アクセスによるブロック防止
+            time.sleep(0.6)
             res = requests.get(url, headers=headers, timeout=25)
             res.encoding = res.apparent_encoding
             return BeautifulSoup(res.text, "html.parser")
         except Exception:
-            time.sleep(2)
+            time.sleep(1.5)
     return None
 
 def get_zenken_map(jcd, date_str):
@@ -68,17 +78,15 @@ def get_beforeinfo(jcd, rno, date_str):
     if soup is None:
         return tenji_map, course_map, formation_str
 
-    # 展示タイムの取得（6.50〜7.20の範囲で確実に抽出）
     tbodies = soup.select("tbody.is-fs12")
     if len(tbodies) < 6:
         tbodies = [tb for tb in soup.select("div.table1 table tbody") if len(tb.select("td")) >= 5]
     for i, tbody in enumerate(tbodies[:6]):
         row_txt = tbody.get_text(" ", strip=True)
-        tenji_m = re.search(r"\b[67]\.\d{2}\b", row_txt)
+        tenji_m = re.search(r"\b\.\d{2}\b", row_txt)
         if tenji_m:
             tenji_map[i + 1] = float(tenji_m.group(0))
 
-    # スタート展示の進入コース取得
     st_table = None
     for tbl in soup.select("div.table1 table"):
         if "スタート展示" in tbl.get_text() or "is-w495" in " ".join(tbl.get("class", [])):
@@ -180,7 +188,7 @@ def get_racelist(jcd, rno, date_str):
     zenken_map = get_zenken_map(jcd, date_str)
     tenji_map, course_map, formation_str = get_beforeinfo(jcd, rno, date_str)
     data = []
-    course_bonus = [3.0, 1.2, 1.0, 0.8, 0.4, 0.2]
+    course_bonus = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
 
     for i, tbody in enumerate(tbodies[:6]):
         waku = i + 1
@@ -233,7 +241,7 @@ def get_racelist(jcd, rno, date_str):
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("出走表・前検・展示情報・結果を順番に取得中（約5秒）..."):
+    with st.spinner("全データを取得中..."):
         df, formation_str = get_racelist(jcd, rno, date_str)
         result_data = get_raceresult(jcd, rno, date_str)
 
@@ -255,12 +263,3 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
 
         st.subheader("🏁 レース結果（検証用）")
-        if result_data is not None:
-            hit_msgs = []
-            if result_data["order_3t"] in rec_3t_list:
-                hit_msgs.append(f"3連単 本線的中！（{result_data['pay_3t']}）")
-            if result_data["order_2t"] in rec_2t_list:
-                hit_msgs.append(f"2連単 抑え的中！（{result_data['pay_2t']}）")
-
-            if hit_msgs:
-                st.balloons()
