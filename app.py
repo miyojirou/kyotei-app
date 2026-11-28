@@ -43,31 +43,40 @@ def get_racelist(jcd, rno, date_str):
     course_bonus = [3.0, 1.2, 1.0, 0.8, 0.4, 0.2]
     
     for i, tbody in enumerate(tbodies[:6]):
-        # 選手名の取得
         name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
         name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{i+1}"
         
-        # セル内の数値をすべて抽出
         tds = tbody.select("td.is-lineH2")
         win_rate = 5.0
         motor_rate = 30.0
+        avg_st = 0.17
         
         if len(tds) >= 5:
-            # 全国勝率（通常tds[1]の1行目）
-            nums_win = re.findall(r"\d+\.\d+", tds[1].text)
-            if nums_win:
-                win_rate = float(nums_win[0])
-            # モーター2連率（通常tds[3]の2行目）
-            nums_motor = re.findall(r"\d+\.\d+", tds[3].text)
-            if len(nums_motor) >= 2:
-                motor_rate = float(nums_motor[1])
-            elif nums_motor:
-                motor_rate = float(nums_motor[0])
+            # 平均ST（tdsの3行目に「0.15」の形式で入っている）
+            nums_st = re.findall(r"0\.\d{2}", tds.text)
+            if nums_st:
+                avg_st = float(nums_st)
                 
-        score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i], 2)
+            # 全国勝率（tdsの1行目）
+            nums_win = re.findall(r"\d+\.\d+", tds.text)
+            if nums_win:
+                win_rate = float(nums_win)
+                
+            # モーター2連率（tdsの2行目）
+            nums_motor = re.findall(r"\d+\.\d+", tds.text)
+            if len(nums_motor) >= 2:
+                motor_rate = float(nums_motor)
+            elif nums_motor:
+                motor_rate = float(nums_motor)
+                
+        # 平均ST補正（0.17を基準に、0.01速いごとに+0.3点）
+        st_bonus = (0.17 - avg_st) * 30.0
+        score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i] + st_bonus, 2)
+        
         data.append({
             "枠": i + 1,
             "選手名": name,
+            "平均ST": f"{avg_st:.2f}",
             "全国勝率": win_rate,
             "モーター2連率": f"{motor_rate}%",
             "予想スコア": score
