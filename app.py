@@ -6,7 +6,7 @@ import datetime
 import time
 import re
 
-st.set_page_config(page_title="自分専用 競艇予想", layout="centered")
+st.set_page_config(page_title="自分専用 競艇予想", layout="wide")
 st.title("🚤 自分専用 競艇予想AI")
 
 VENUES = {
@@ -16,13 +16,17 @@ VENUES = {
     "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村"
 }
 
-col1, col2, col3 = st.columns([2, 1.5, 2])
+col1, col2, col3, col4 = st.columns([2, 1.5, 2, 2])
 with col1:
     jcd = st.selectbox("競艇場", list(VENUES.keys()), format_func=lambda x: f"{x}:{VENUES[x]}", index=14)
 with col2:
     rno = st.selectbox("R", range(1, 13), format_func=lambda x: f"{x}R")
 with col3:
     date = st.date_input("開催日", datetime.date.today() - datetime.timedelta(days=1))
+with col4:
+    st.write("")
+    st.write("")
+    run_btn = st.button("予想を実行する", type="primary", use_container_width=True)
 
 def fetch_soup(url):
     headers = {
@@ -188,7 +192,6 @@ def get_racelist(jcd, rno, date_str):
         name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
         name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{waku}"
 
-        # 級別の抽出（A1, A2, B1, B2）
         rank_m = re.search(r"\b(A1|A2|B1|B2)\b", row_all_txt)
         r_class = rank_m.group(1) if rank_m else "B1"
 
@@ -223,11 +226,8 @@ def get_racelist(jcd, rno, date_str):
         r_bonus = rank_bonus_map.get(r_class, 0.0)
         c_bonus = course_bonus[actual_course - 1] if 1 <= actual_course <= 6 else course_bonus[i]
 
-        # 能力指数（コース有利度を除いた選手＋機力の地力指数・100点基準換算）
         power_raw = win_rate * 1.5 + (motor_rate * 0.1) + r_bonus + st_bonus + zenken_bonus + tenji_bonus
         ability_index = round(power_raw * 4.5, 1)
-
-        # 総合予想スコア（能力＋コース有利度）
         score = round(power_raw + c_bonus, 2)
 
         data.append({
@@ -245,7 +245,7 @@ def get_racelist(jcd, rno, date_str):
         })
     return pd.DataFrame(data), formation_str
 
-if st.button("予想を実行する", type="primary", use_container_width=True):
+if run_btn:
     date_str = date.strftime("%Y%m%d")
     with st.spinner("全データを取得中..."):
         df, formation_str = get_racelist(jcd, rno, date_str)
@@ -259,10 +259,11 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         top2 = int(ranked.loc[1, "枠"])
         top3 = int(ranked.loc[2, "枠"])
 
-        st.subheader("🎯 AI推奨フォーカス")
-        if formation_str:
-            st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
-        st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
-        st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
+        left_col, right_col = st.columns(2)
+        with left_col:
+            st.subheader("🎯 AI推奨フォーカス")
+            if formation_str:
+                st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
+            st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
+            st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
 
-        st.subheader("🏁 レース結果（検証用）")
