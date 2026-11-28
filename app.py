@@ -22,7 +22,7 @@ with col1:
 with col2:
     rno = st.selectbox("R", range(1, 13), format_func=lambda x: f"{x}R")
 with col3:
-    date = st.date_input("開催日", datetime.date.today() - datetime.timedelta(days=1) if datetime.datetime.now().hour < 8 else datetime.date.today())
+    date = st.date_input("開催日", datetime.date.today() - datetime.timedelta(days=1))
 
 def fetch_soup(url):
     headers = {
@@ -243,9 +243,6 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         top2 = int(ranked.loc[1, "枠"])
         top3 = int(ranked.loc[2, "枠"])
 
-        rec_3t_list = [f"{top1}-{top2}-{top3}", f"{top1}-{top3}-{top2}"]
-        rec_2t_list = [f"{top1}-{top2}", f"{top1}-{top3}"]
-
         st.subheader("🎯 AI推奨フォーカス")
         if formation_str:
             st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
@@ -254,10 +251,14 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
 
         st.subheader("🏁 レース結果（検証用）")
         if result_data is not None:
-            hit_msgs = []
-            if result_data["order_3t"] in rec_3t_list:
-                hit_msgs.append(f"3連単 本線的中！（{result_data['pay_3t']}）")
-            if result_data["order_2t"] in rec_2t_list:
-                hit_msgs.append(f"2連単 抑え的中！（{result_data['pay_2t']}）")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("確定着順", result_data["order_3t"], f"決まり手: {result_data['kimarite']}")
+            c2.metric("3連単 払戻", result_data["pay_3t"])
+            c3.metric("2連単 払戻", result_data["pay_2t"])
+        else:
+            st.caption("⏳ レース確定前（または未開催）のため、結果はまだありません。")
 
-            if hit_msgs:
+        st.subheader("📊 出走表＆予想スコア")
+        st.dataframe(df, hide_index=True, use_container_width=True)
+    else:
+        st.warning("データが見つかりませんでした。開催日やレース番号を確認してください。")
