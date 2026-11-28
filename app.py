@@ -51,7 +51,7 @@ def get_zenken_map(jcd, date_str):
             row_text = tr.get_text(" ", strip=True)
             toban_m = re.search(r"\b\d{4}\b", row_text)
             last_td = tds.pop()
-            time_m = re.search(r"\b[67]\.\d{2}\b", last_td.get_text(strip=True))
+            time_m = re.search(r"\b\.\d{2}\b", last_td.get_text(strip=True))
             if toban_m and time_m:
                 zenken_map[toban_m.group(0)] = float(time_m.group(0))
     return zenken_map
@@ -71,7 +71,7 @@ def get_beforeinfo(jcd, rno, date_str):
         tds = tbody.select("td")
         if len(tds) >= 5:
             _, _, _, _, td4, *_ = tds
-            tenji_m = re.search(r"\b[67]\.\d{2}\b", td4.get_text(strip=True))
+            tenji_m = re.search(r"\b\.\d{2}\b", td4.get_text(strip=True))
             if tenji_m:
                 tenji_map[i + 1] = float(tenji_m.group(0))
 
@@ -99,6 +99,63 @@ def get_beforeinfo(jcd, rno, date_str):
             formation_str = "".join(slow_list)
 
     return tenji_map, course_map, formation_str
+
+def get_raceresult(jcd, rno, date_str):
+    domain = "www." + "boatrace" + ".jp"
+    url = f"https://{domain}/owpc/pc/race/raceresult?rno={rno}&jcd={jcd}&hd={date_str}"
+    soup = fetch_soup(url)
+    if soup is None:
+        return None
+
+    # 着順テーブルの取得
+    rank_rows = soup.select("div.table1 table.is-w495 tbody tr")
+    if len(rank_rows) < 3:
+        return None
+
+    top3_waku = []
+    for tr in rank_rows[:3]:
+        tds = tr.select("td")
+        if len(tds) >= 2:
+            _, td_waku, *_ = tds
+            w_txt = td_waku.get_text(strip=True)
+            if w_txt.isdigit():
+                top3_waku.append(int(w_txt))
+
+    if len(top3_waku) < 3:
+        return None
+
+    # 払戻金・決まり手の抽出
+    pay_3t = "-"
+    pay_2t = "-"
+    kimarite = "-"
+
+    for tr in soup.select("div.table1 table tbody tr"):
+        row_txt = tr.get_text(" ", strip=True)
+        if "3連単" in row_txt and pay_3t == "-":
+            yen_m = re.search(r"¥[\d,]+", row_txt)
+            if yen_m:
+                pay_3t = yen_m.group(0)
+        elif "2連単" in row_txt and pay_2t == "-":
+            yen_m = re.search(r"¥[\d,]+", row_txt)
+            if yen_m:
+                pay_2t = yen_m.group(0)
+
+    # 決まり手テーブル検索
+    for tbl in soup.select("div.table1 table"):
+        if "決まり手" in tbl.get_text():
+            td_k = tbl.select_one("tbody td")
+            if td_k and td_k.get_text(strip=True):
+                kimarite = td_k.get_text(strip=True)
+                break
+
+    w1, w2, w3 = top3_waku
+    return {
+        "order_3t": f"{w1}-{w2}-{w3}",
+        "order_2t": f"{w1}-{w2}",
+        "pay_3t": pay_3t,
+        "pay_2t": pay_2t,
+        "kimarite": kimarite
+    }
 
 def get_racelist(jcd, rno, date_str):
     domain = "www." + "boatrace" + ".jp"
@@ -169,8 +226,9 @@ def get_racelist(jcd, rno, date_str):
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("出走表・前検・展示情報を取得中..."):
+    with st.spinner("出走表・展示情報・結果データを取得中..."):
         df, formation_str = get_racelist(jcd, rno, date_str)
+        result_data = get_raceresult(jcd, rno, date_str)
 
     if isinstance(df, str) and df == "TIMEOUT":
         st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
@@ -179,12 +237,32 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         top1 = int(ranked.loc[0, "枠"])
         top2 = int(ranked.loc[1, "枠"])
         top3 = int(ranked.loc[2, "枠"])
+
+        rec_3t_list = [f"{top1}-{top2}-{top3}", f"{top1}-{top3}-{top2}"]
+        rec_2t_list = [f"{top1}-{top2}", f"{top1}-{top3}"]
+
         st.subheader("🎯 AI推奨フォーカス")
         if formation_str:
             st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
         st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
         st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
-        st.subheader("📊 出走表＆予想スコア")
-        st.dataframe(df, hide_index=True, use_container_width=True)
-    else:
-        st.warning("データが見つかりませんでした。開催日やレース番号を確認してください。")
+
+        st.subheader("🏁 レース結果（検証用）")
+        if result_data is not None:
+            hit_msgs = []
+            if result_data["order_3t"] in rec_3t_list:
+                hit_msgs.append(f"3連単 本線的中！（{result_data['pay_3t']}）")
+            if result_data["order_2t"] in rec_2t_list:
+                hit_msgs.append(f"2連単 抑え的中！（{result_data['pay_2t']}）")
+
+            if hit_msgs:
+                st.balloons()
+                st.success("🎉 **AI予想 的中！** " + " ／ ".join(hit_msgs))
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("確定着順", result_data["order_3t"], f"決まり手: {result_data['kimarite']}")
+            c2.metric("3連単 払戻", result_data["pay_3t"])
+            c3.metric("2連単 払戻", result_data["pay_2t"])
+        else:
+            st.caption("⏳ レース確定前（または未開催）のため、結果はまだありません。")
+
