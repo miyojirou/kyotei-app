@@ -66,22 +66,23 @@ def get_racelist(jcd, rno, date_str):
         avg_st = 0.17
         
         if len(tds) >= 4:
-            # tds: F/L/平均ST
-            nums_st = re.findall(r"0\.\d{2}", tds.text)
+            # 1番目の枠：平均ST（0.15などの形式）
+            st_text = tds[0].get_text(" ", strip=True)
+            nums_st = re.findall(r"0\.\d{2}", st_text)
             if nums_st:
-                avg_st = float(nums_st)
+                avg_st = float(nums_st[0])
                 
-            # tds: 全国勝率・2連率・3連率
-            nums_win = re.findall(r"\d+\.\d+", tds.text)
+            # 2番目の枠：全国勝率（最初の小数）
+            win_text = tds[1].get_text(" ", strip=True)
+            nums_win = re.findall(r"\d+\.\d+", win_text)
             if nums_win:
-                win_rate = float(nums_win)
+                win_rate = float(nums_win[0])
                 
-            # tds: モーター番号・2連率・3連率
-            nums_motor = re.findall(r"\d+\.\d+", tds.text)
-            if len(nums_motor) >= 2:
-                motor_rate = float(nums_motor)
-            elif nums_motor:
-                motor_rate = float(nums_motor)
+            # 4番目の枠：モーター2連率（モーター番号の次に来る最初の小数）
+            motor_text = tds[3].get_text(" ", strip=True)
+            nums_motor = re.findall(r"\d+\.\d+", motor_text)
+            if nums_motor:
+                motor_rate = float(nums_motor[0])
                 
         st_bonus = (0.17 - avg_st) * 30.0
         score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i] + st_bonus, 2)
@@ -98,7 +99,7 @@ def get_racelist(jcd, rno, date_str):
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("公式データを取得中（最大25秒ほどかかります）..."):
+    with st.spinner("公式データを取得中..."):
         df = get_racelist(jcd, rno, date_str)
         
     if isinstance(df, str) and df == "TIMEOUT":
