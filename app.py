@@ -31,7 +31,7 @@ def get_racelist(jcd, rno, date_str):
         res = requests.get(url, headers=headers, timeout=10)
         res.encoding = res.apparent_encoding
         soup = BeautifulSoup(res.text, "html.parser")
-    except Exception as e:
+        except Exception as e:
         st.error(f"通信エラーが発生しました: {e}")
         return None
     
