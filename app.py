@@ -71,7 +71,7 @@ def get_beforeinfo(jcd, rno, date_str):
     soup = fetch_soup(url)
     tenji_map = {}
     course_map = {}
-    formation_str = ""
+    formation_str = "取得なし"
     if soup is None:
         return tenji_map, course_map, formation_str
 
@@ -115,16 +115,16 @@ def get_beforeinfo(jcd, rno, date_str):
 
     return tenji_map, course_map, formation_str
 
-def get_raceresult(jcd, rno, date_str):
+def get_raceresult_text(jcd, rno, date_str):
     domain = "www." + "boatrace" + ".jp"
     url = f"https://{domain}/owpc/pc/race/raceresult?rno={rno}&jcd={jcd}&hd={date_str}"
     soup = fetch_soup(url)
     if soup is None:
-        return None
+        return "レース確定前（または未開催）のため、結果はまだありません。"
 
     rank_rows = soup.select("div.table1 table.is-w495 tbody tr")
     if len(rank_rows) < 3:
-        return None
+        return "レース確定前（または未開催）のため、結果はまだありません。"
 
     top3_waku = []
     for tr in rank_rows[:3]:
@@ -136,7 +136,7 @@ def get_raceresult(jcd, rno, date_str):
                 top3_waku.append(int(w_txt))
 
     if len(top3_waku) < 3:
-        return None
+        return "レース確定前（または未開催）のため、結果はまだありません。"
 
     pay_3t = "-"
     pay_2t = "-"
@@ -163,20 +163,14 @@ def get_raceresult(jcd, rno, date_str):
                 break
 
     w1, w2, w3 = top3_waku
-    return {
-        "order_3t": f"{w1}-{w2}-{w3}",
-        "order_2t": f"{w1}-{w2}",
-        "pay_3t": clean_str(pay_3t),
-        "pay_2t": clean_str(pay_2t),
-        "kimarite": clean_str(kimarite)
-    }
+    return f"確定着順: {w1}-{w2}-{w3} (決まり手: {kimarite})  |  3連単: {pay_3t}  |  2連単: {pay_2t}"
 
 def get_racelist(jcd, rno, date_str):
     domain = "www." + "boatrace" + ".jp"
     url = f"https://{domain}/owpc/pc/race/racelist?rno={rno}&jcd={jcd}&hd={date_str}"
     soup = fetch_soup(url)
     if soup is None:
-        return "TIMEOUT", ""
+        return None, ""
 
     tbodies = soup.select("tbody.is-fs12")
     if len(tbodies) < 6:
@@ -254,15 +248,14 @@ if run_btn:
     date_str = date.strftime("%Y%m%d")
     with st.spinner("全データを取得中..."):
         df, formation_str = get_racelist(jcd, rno, date_str)
-        result_data = get_raceresult(jcd, rno, date_str)
-
-    if isinstance(df, str) and df == "TIMEOUT":
-        st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
-    elif df is not None:
-        ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
-        top1 = int(ranked.loc[0, "枠"])
-        top2 = int(ranked.loc[1, "枠"])
-        top3 = int(ranked.loc[2, "枠"])
-
-        st.subheader("🎯 AI推奨フォーカス")
-        if formation_str:
+        result_text = get_raceresult_text(jcd, rno, date_str)
+    if df is None:
+        st.warning("データが見つかりませんでした。開催日やレース番号を確認してください。")
+        st.stop()
+    ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
+    top1 = int(ranked.loc[0, "枠"])
+    top2 = int(ranked.loc[1, "枠"])
+    top3 = int(ranked.loc[2, "枠"])
+    st.subheader("🎯 AI推奨フォーカス")
+    st.text(f"スタート展示 進入隊形: {formation_str}")
+    st.text(f"3連単 本線: {top1}-{top2}-{top3} / {top1}-{top3}-{top2}  |  2連単 抑え: {top1}-{top2} / {top1}-{top3}")
