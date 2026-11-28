@@ -27,10 +27,12 @@ date = st.date_input("開催日", datetime.date.today())
 def fetch_soup(url):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "ja,en-US;q=0.9,en;q=0.8"
+        "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+        "Referer": "https://boatrace.jp"
     }
     for _ in range(2):
         try:
+            time.sleep(0.8) # 連続アクセスによるブロック防止
             res = requests.get(url, headers=headers, timeout=25)
             res.encoding = res.apparent_encoding
             return BeautifulSoup(res.text, "html.parser")
@@ -66,21 +68,29 @@ def get_beforeinfo(jcd, rno, date_str):
     if soup is None:
         return tenji_map, course_map, formation_str
 
+    # 展示タイムの取得（6.50〜7.20の範囲で確実に抽出）
     tbodies = soup.select("tbody.is-fs12")
+    if len(tbodies) < 6:
+        tbodies = [tb for tb in soup.select("div.table1 table tbody") if len(tb.select("td")) >= 5]
     for i, tbody in enumerate(tbodies[:6]):
-        tds = tbody.select("td")
-        if len(tds) >= 5:
-            _, _, _, _, td4, *_ = tds
-            tenji_m = re.search(r"\b\.\d{2}\b", td4.get_text(strip=True))
-            if tenji_m:
-                tenji_map[i + 1] = float(tenji_m.group(0))
+        row_txt = tbody.get_text(" ", strip=True)
+        tenji_m = re.search(r"\b[67]\.\d{2}\b", row_txt)
+        if tenji_m:
+            tenji_map[i + 1] = float(tenji_m.group(0))
 
-    st_rows = soup.select("div.table1 table.is-w495 tbody tr")
-    if len(st_rows) >= 6:
+    # スタート展示の進入コース取得
+    st_table = None
+    for tbl in soup.select("div.table1 table"):
+        if "スタート展示" in tbl.get_text() or "is-w495" in " ".join(tbl.get("class", [])):
+            if len(tbl.select("tbody tr")) >= 6:
+                st_table = tbl
+                break
+
+    if st_table is not None:
         slow_list = []
         dash_list = []
-        for idx, tr in enumerate(st_rows[:6]):
-            waku_el = tr.select_one("span[class*='table1_boatImage1Number']")
+        for idx, tr in enumerate(st_table.select("tbody tr")[:6]):
+            waku_el = tr.select_one("span[class*='table1_boatImage1Number']") or tr.select_one("td span")
             if waku_el and waku_el.text.strip().isdigit():
                 waku_num = int(waku_el.text.strip())
                 course_map[waku_num] = idx + 1
@@ -107,7 +117,6 @@ def get_raceresult(jcd, rno, date_str):
     if soup is None:
         return None
 
-    # 着順テーブルの取得
     rank_rows = soup.select("div.table1 table.is-w495 tbody tr")
     if len(rank_rows) < 3:
         return None
@@ -124,7 +133,6 @@ def get_raceresult(jcd, rno, date_str):
     if len(top3_waku) < 3:
         return None
 
-    # 払戻金・決まり手の抽出
     pay_3t = "-"
     pay_2t = "-"
     kimarite = "-"
@@ -140,7 +148,6 @@ def get_raceresult(jcd, rno, date_str):
             if yen_m:
                 pay_2t = yen_m.group(0)
 
-    # 決まり手テーブル検索
     for tbl in soup.select("div.table1 table"):
         if "決まり手" in tbl.get_text():
             td_k = tbl.select_one("tbody td")
@@ -226,7 +233,7 @@ def get_racelist(jcd, rno, date_str):
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("出走表・展示情報・結果データを取得中..."):
+    with st.spinner("出走表・前検・展示情報・結果を順番に取得中（約5秒）..."):
         df, formation_str = get_racelist(jcd, rno, date_str)
         result_data = get_raceresult(jcd, rno, date_str)
 
@@ -257,12 +264,3 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
 
             if hit_msgs:
                 st.balloons()
-                st.success("🎉 **AI予想 的中！** " + " ／ ".join(hit_msgs))
-
-            c1, c2, c3 = st.columns(3)
-            c1.metric("確定着順", result_data["order_3t"], f"決まり手: {result_data['kimarite']}")
-            c2.metric("3連単 払戻", result_data["pay_3t"])
-            c3.metric("2連単 払戻", result_data["pay_2t"])
-        else:
-            st.caption("⏳ レース確定前（または未開催）のため、結果はまだありません。")
-
