@@ -142,11 +142,11 @@ def get_raceresult(jcd, rno, date_str):
     for tr in soup.select("div.table1 table tbody tr"):
         row_txt = tr.get_text(" ", strip=True)
         if "3連単" in row_txt and pay_3t == "-":
-            yen_m = re.search(r"¥([\d,]+)", row_txt)
+            yen_m = re.search(r"([\d,]+)", row_txt.replace("3連単", ""))
             if yen_m:
                 pay_3t = f"{yen_m.group(1)}円"
         elif "2連単" in row_txt and pay_2t == "-":
-            yen_m = re.search(r"¥([\d,]+)", row_txt)
+            yen_m = re.search(r"([\d,]+)", row_txt.replace("2連単", ""))
             if yen_m:
                 pay_2t = f"{yen_m.group(1)}円"
 
@@ -261,9 +261,8 @@ if run_btn:
 
         st.subheader("🎯 AI推奨フォーカス")
         if formation_str:
-            st.write(f"🚩 **スタート展示 進入隊形:** {formation_str}")
-        st.success(f"3連単 本線: {top1}-{top2}-{top3} / {top1}-{top3}-{top2}   |   2連単 抑え: {top1}-{top2} / {top1}-{top3}")
+            st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
+        st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
 
         st.subheader("🏁 レース結果（検証用）")
         if result_data is not None:
-            o3 = result_data["order_3t"]
