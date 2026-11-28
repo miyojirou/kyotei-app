@@ -50,35 +50,85 @@ def get_zenken_map(jcd, date_str):
         if len(tds) >= 5:
             row_text = tr.get_text(" ", strip=True)
             toban_m = re.search(r"\b\d{4}\b", row_text)
-            time_m = re.search(r"\b[67]\.\d{2}\b", tds[-1].get_text(strip=True))
+            time_m = re.search(r"\b\.\d{2}\b", tds[-1].get_text(strip=True))
             if toban_m and time_m:
                 zenken_map[toban_m.group(0)] = float(time_m.group(0))
     return zenken_map
+
+def get_beforeinfo(jcd, rno, date_str):
+    domain = "www." + "boatrace" + ".jp"
+    url = f"https://{domain}/owpc/pc/race/beforeinfo?rno={rno}&jcd={jcd}&hd={date_str}"
+    soup = fetch_soup(url)
+    tenji_map = {}
+    course_map = {}
+    formation_str = ""
+    if soup is None:
+        return tenji_map, course_map, formation_str
+
+    # 展示タイムの取得
+    tbodies = soup.select("tbody.is-fs12")
+    for i, tbody in enumerate(tbodies[:6]):
+        tds = tbody.select("td")
+        if len(tds) >= 5:
+            tenji_m = re.search(r"\b\.\d{2}\b", tds.get_text(strip=True))
+            if tenji_m:
+                tenji_map[i + 1] = float(tenji_m.group(0))
+
+    # スタート展示の進入コース取得
+    st_rows = soup.select("div.table1 table.is-w495 tbody tr")
+    if len(st_rows) >= 6:
+        slow_list = []
+        dash_list = []
+        for idx, tr in enumerate(st_rows[:6]):
+            waku_el = tr.select_one("span[class*='table1_boatImage1Number']")
+            if waku_el and waku_el.text.strip().isdigit():
+                waku_num = int(waku_el.text.strip())
+                course_map[waku_num] = idx + 1
+                # スローとダッシュの境界判定（下線クラスがある場合）
+                td_el = tr.select_one("td")
+                td_class = " ".join(td_el.get("class", [])) if td_el else ""
+                if len(dash_list) == 0:
+                    slow_list.append(str(waku_num))
+                    if "is-borderBottom" in td_class or "border" in td_class.lower():
+                        dash_list.append("") # ダッシュ開始フラグ
+                else:
+                    dash_list.append(str(waku_num))
+        dash_clean = [x for x in dash_list if x != ""]
+        if slow_list and dash_clean:
+            formation_str = f"{''.join(slow_list)}/{''.join(dash_clean)}"
+        elif slow_list:
+            formation_str = "".join(slow_list)
+
+    return tenji_map, course_map, formation_str
 
 def get_racelist(jcd, rno, date_str):
     domain = "www." + "boatrace" + ".jp"
     url = f"https://{domain}/owpc/pc/race/racelist?rno={rno}&jcd={jcd}&hd={date_str}"
     soup = fetch_soup(url)
     if soup is None:
-        return "TIMEOUT"
+        return "TIMEOUT", ""
 
     tbodies = soup.select("tbody.is-fs12")
     if len(tbodies) < 6:
         tbodies = [tb for tb in soup.select("div.table1 table tbody") if len(tb.select("td")) >= 5]
     if len(tbodies) < 6:
-        return None
+        return None, ""
 
     zenken_map = get_zenken_map(jcd, date_str)
+    tenji_map, course_map, formation_str = get_beforeinfo(jcd, rno, date_str)
     data = []
     course_bonus = [3.0, 1.2, 1.0, 0.8, 0.4, 0.2]
 
     for i, tbody in enumerate(tbodies[:6]):
+        waku = i + 1
         name_el = tbody.select_one("div.is-fs18 a") or tbody.select_one("a[href*='toban']")
-        name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{i+1}"
+        name = name_el.text.strip().replace("\u3000", " ") if name_el else f"選手{waku}"
 
         toban_m = re.search(r"\b\d{4}\b", tbody.get_text(" ", strip=True))
         toban = toban_m.group(0) if toban_m else ""
         zenken = zenken_map.get(toban)
+        tenji = tenji_map.get(waku)
+        actual_course = course_map.get(waku, waku)
 
         tds = tbody.select("td.is-lineH2")
         win_rate = 5.0
@@ -86,37 +136,41 @@ def get_racelist(jcd, rno, date_str):
         avg_st = 0.17
 
         if len(tds) >= 4:
-            nums_st = re.findall(r"0\.\d{2}", tds[0].get_text(" ", strip=True))
+            nums_st = re.findall(r"0\.\d{2}", tds.get_text(" ", strip=True))
             if nums_st:
-                avg_st = float(nums_st[0])
+                avg_st = float(nums_st)
 
-            nums_win = re.findall(r"\d+\.\d+", tds[1].get_text(" ", strip=True))
+            nums_win = re.findall(r"\d+\.\d+", tds.get_text(" ", strip=True))
             if nums_win:
-                win_rate = float(nums_win[0])
+                win_rate = float(nums_win)
 
-            nums_motor = re.findall(r"\d+\.\d+", tds[3].get_text(" ", strip=True))
+            nums_motor = re.findall(r"\d+\.\d+", tds.get_text(" ", strip=True))
             if nums_motor:
-                motor_rate = float(nums_motor[0])
+                motor_rate = float(nums_motor)
 
         st_bonus = (0.17 - avg_st) * 30.0
         zenken_bonus = (6.75 - zenken) * 15.0 if zenken is not None else 0.0
-        score = round(win_rate * 1.5 + (motor_rate * 0.1) + course_bonus[i] + st_bonus + zenken_bonus, 2)
+        tenji_bonus = (6.75 - tenji) * 25.0 if tenji is not None else 0.0
+        c_bonus = course_bonus[actual_course - 1] if 1 <= actual_course <= 6 else course_bonus[i]
+        score = round(win_rate * 1.5 + (motor_rate * 0.1) + c_bonus + st_bonus + zenken_bonus + tenji_bonus, 2)
 
         data.append({
-            "枠": i + 1,
+            "枠": waku,
+            "展進": f"{actual_course}コ" if waku in course_map else "-",
             "選手名": name,
+            "展示": f"{tenji:.2f}" if tenji is not None else "-",
             "前検": f"{zenken:.2f}" if zenken is not None else "-",
             "平均ST": f"{avg_st:.2f}",
             "勝率": win_rate,
             "モーター": f"{motor_rate}%",
             "スコア": score
         })
-    return pd.DataFrame(data)
+    return pd.DataFrame(data), formation_str
 
 if st.button("予想を実行する", type="primary", use_container_width=True):
     date_str = date.strftime("%Y%m%d")
-    with st.spinner("出走表と前検タイムを取得中..."):
-        df = get_racelist(jcd, rno, date_str)
+    with st.spinner("出走表・前検・展示情報を取得中..."):
+        df, formation_str = get_racelist(jcd, rno, date_str)
 
     if isinstance(df, str) and df == "TIMEOUT":
         st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
@@ -126,6 +180,8 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         top2 = int(ranked.loc[1, "枠"])
         top3 = int(ranked.loc[2, "枠"])
         st.subheader("🎯 AI推奨フォーカス")
+        if formation_str:
+            st.caption(f"🚩 **スタート展示 進入隊形:** `{formation_str}`")
         st.success(f"**3連単 本線:** {top1} - {top2} - {top3} / {top1} - {top3} - {top2}")
         st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
         st.subheader("📊 出走表＆予想スコア")
