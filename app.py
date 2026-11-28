@@ -7,16 +7,6 @@ import time
 import re
 
 st.set_page_config(page_title="自分専用 競艇予想", layout="centered")
-
-# 画面の余白を詰めて1画面に収まりやすくするCSS
-st.markdown("""
-<style>
-.block-container { padding-top: 1.5rem; padding-bottom: 1rem; }
-h1 { font-size: 1.6rem !important; margin-bottom: 0.5rem !important; }
-h3 { font-size: 1.15rem !important; margin-top: 0.6rem !important; margin-bottom: 0.3rem !important; }
-</style>
-""", unsafe_allow_html=True)
-
 st.title("🚤 自分専用 競艇予想AI")
 
 VENUES = {
@@ -263,3 +253,11 @@ if st.button("予想を実行する", type="primary", use_container_width=True):
         st.info(f"**2連単 抑え:** {top1} - {top2} / {top1} - {top3}")
 
         st.subheader("🏁 レース結果（検証用）")
+        if result_data is not None:
+            hit_msgs = []
+            if result_data["order_3t"] in rec_3t_list:
+                hit_msgs.append(f"3連単 本線的中！（{result_data['pay_3t']}）")
+            if result_data["order_2t"] in rec_2t_list:
+                hit_msgs.append(f"2連単 抑え的中！（{result_data['pay_2t']}）")
+
+            if hit_msgs:
