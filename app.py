@@ -16,17 +16,15 @@ VENUES = {
     "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村"
 }
 
-col1, col2, col3, col4 = st.columns([2, 1.5, 2, 2])
+col1, col2, col3 = st.columns(3)
 with col1:
     jcd = st.selectbox("競艇場", list(VENUES.keys()), format_func=lambda x: f"{x}:{VENUES[x]}", index=14)
 with col2:
-    rno = st.selectbox("R", range(1, 13), format_func=lambda x: f"{x}R")
+    rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
 with col3:
     date = st.date_input("開催日", datetime.date.today() - datetime.timedelta(days=1))
-with col4:
-    st.write("")
-    st.write("")
-    run_btn = st.button("予想を実行する", type="primary", use_container_width=True)
+
+run_btn = st.button("予想を実行する", type="primary", use_container_width=True)
 
 def fetch_soup(url):
     headers = {
@@ -245,25 +243,25 @@ def get_racelist(jcd, rno, date_str):
         })
     return pd.DataFrame(data), formation_str
 
-def show_all(df, formation_str, result_data):
-    ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
-    top1 = int(ranked.loc[0, "枠"])
-    top2 = int(ranked.loc[1, "枠"])
-    top3 = int(ranked.loc[2, "枠"])
+if run_btn:
+    date_str = date.strftime("%Y%m%d")
+    with st.spinner("全データを取得中..."):
+        df, formation_str = get_racelist(jcd, rno, date_str)
+        result_data = get_raceresult(jcd, rno, date_str)
 
-    st.subheader("🎯 AI推奨フォーカス")
-    if formation_str:
-        st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
-    st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
+    if isinstance(df, str) and df == "TIMEOUT":
+        st.error("公式サイトの応答が混み合っています。少し待ってからもう一度ボタンを押してください。")
+    elif df is not None:
+        ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
+        top1 = int(ranked.loc[0, "枠"])
+        top2 = int(ranked.loc[1, "枠"])
+        top3 = int(ranked.loc[2, "枠"])
 
-    st.subheader("🏁 レース結果（検証用）")
-    if result_data is not None:
-        o3 = result_data["order_3t"]
-        km = result_data["kimarite"]
-        p3 = result_data["pay_3t"]
-        p2 = result_data["pay_2t"]
-        st.write(f"🏆 **確定着順:** {o3}（決まり手: {km}）　｜　**3連単:** {p3}　｜　**2連単:** {p2}")
-    else:
-        st.write("⏳ レース確定前（または未開催）のため、結果はまだありません。")
+        st.subheader("🎯 AI推奨フォーカス")
+        if formation_str:
+            st.write(f"🚩 スタート展示 進入隊形: {formation_str}")
+        st.write(f"✅ **3連単 本線:** {top1}-{top2}-{top3} / {top1}-{top3}-{top2}　｜　**2連単 抑え:** {top1}-{top2} / {top1}-{top3}")
 
-    st.subheader("📊 出走表＆予想スコア")
+        st.subheader("🏁 レース結果（検証用）")
+        if result_data is not None:
+            o3 = result_data["order_3t"]
