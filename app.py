@@ -526,7 +526,10 @@ with tabA:
                 st.warning("レースを読み取れませんでした。")
             else:
                 df_all = pd.DataFrame(rows)
-                hot = df_all[df_all["判定"].str.startswith("🔥")].sort_values("差", ascending=False)
+                # 締切時刻の早い順(時刻が無いものは最後)
+                df_all["_t"] = df_all["締切"].apply(lambda x: x.zfill(5) if re.fullmatch(r"\d{1,2}:\d{2}", x) else "99:99")
+                df_all = df_all.sort_values(["_t", "場", "R"]).drop(columns="_t").reset_index(drop=True)
+                hot = df_all[df_all["判定"].str.startswith("🔥")]
                 st.subheader(f"🔥 1号艇が飛びそうなレース({len(hot)}件)")
                 st.dataframe(hot, use_container_width=True, hide_index=True)
                 with st.expander(f"全レース({len(df_all)}件)"):
