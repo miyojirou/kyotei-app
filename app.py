@@ -48,3 +48,29 @@ if st.button("テスト実行", type="primary", use_container_width=True):
             st.write(f"→ HTTP {r.status_code} / {len(r.content)} バイト / LZH形式: {'はい' if is_lzh else 'いいえ'}")
         except Exception as e:
             st.write(f"{url}\n→ 失敗: {e}")
+
+st.divider()
+st.subheader("3. ファイルを解凍して中身を見る")
+st.caption("requirements.txt に lhafile が必要です")
+if st.button("解凍テスト", use_container_width=True):
+    try:
+        import lhafile
+    except Exception as e:
+        st.error(f"lhafile を読み込めませんでした: {e}")
+        st.stop()
+    import io
+    ymd = date.strftime("%y%m%d")
+    ym = date.strftime("%Y%m")
+    for kind, pre in (("K", "k"), ("B", "b")):
+        url = f"https://www1.mbrace.or.jp/od2/{kind}/{ym}/{pre}{ymd}.lzh"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=30)
+            lz = lhafile.Lhafile(io.BytesIO(r.content))
+            names = lz.namelist()
+            st.write(f"{kind}: ファイル {names}")
+            text = lz.read(names[0]).decode("cp932", errors="replace")
+            lines = text.splitlines()
+            st.write(f"行数: {len(lines)}")
+            st.code("\n".join(lines[:60]))
+        except Exception as e:
+            st.error(f"{kind}: 失敗 → {e}")
