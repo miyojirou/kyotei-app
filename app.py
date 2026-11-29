@@ -1,6 +1,7 @@
 import datetime
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import requests
@@ -29,27 +30,41 @@ def clean_str(s):
     return re.sub(r"\s+", " ", str(s)).strip()
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def fetch_html(url):
-    """失敗時は例外を投げる(失敗をキャッシュしないため)"""
-    headers = {
+@st.cache_resource
+def get_cache():
+    return {}
+
+
+@st.cache_resource
+def get_session():
+    sess = requests.Session()
+    sess.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
         "Referer": "https://www.boatrace.jp/",
-    }
+    })
+    return sess
+
+
+def fetch_html(url):
+    """5分キャッシュ。スレッドから呼んでも安全。失敗時は例外(失敗は保存しない)"""
+    cache = get_cache()
+    hit = cache.get(url)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
     last_err = None
     for _ in range(3):
         try:
-            time.sleep(0.4)
-            res = requests.get(url, headers=headers, timeout=25)
+            res = get_session().get(url, timeout=20)
             if res.status_code != 200:
                 raise RuntimeError(f"HTTP {res.status_code}")
             res.encoding = "utf-8"
+            cache[url] = (time.time(), res.text)
             return res.text
         except Exception as e:  # noqa
             last_err = e
-            time.sleep(1.2)
+            time.sleep(0.8)
     raise last_err
 
 
@@ -264,8 +279,11 @@ with tab1:
     rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
     if st.button("予想を実行する", type="primary", use_container_width=True, key="single"):
         with st.spinner("データ取得中..."):
-            df, formation_str = get_racelist(jcd, rno, date_str)
-            result_text = get_raceresult_text(jcd, rno, date_str)
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                f_list = ex.submit(get_racelist, jcd, rno, date_str)
+                f_res = ex.submit(get_raceresult_text, jcd, rno, date_str)
+                df, formation_str = f_list.result()
+                result_text = f_res.result()
         if df is None:
             st.warning("データが見つかりませんでした。開催場・開催日・レース番号を確認してください。")
         else:
@@ -286,10 +304,14 @@ with tab2:
     if st.button("12Rまとめて判定", type="primary", use_container_width=True, key="scan"):
         zenken_map = get_zenken_map(jcd, date_str)
         rows = []
-        bar = st.progress(0.0)
-        for r in range(1, 13):
-            df, _ = get_racelist(jcd, r, date_str, zenken_map)
-            bar.progress(r / 12)
+        bar = st.progress(0.0, text="取得中...")
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(get_racelist, jcd, r, date_str, zenken_map) for r in range(1, 13)]
+            results = []
+            for k, f in enumerate(futs):
+                results.append(f.result())
+                bar.progress((k + 1) / 12)
+        for r, (df, _) in zip(range(1, 13), results):
             if df is None:
                 rows.append({"R": f"{r}R", "判定": "データなし"})
                 continue
