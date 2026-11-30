@@ -22,15 +22,17 @@ VENUES = {
     "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村",
 }
 
-# 展示タイム・前検タイムは 6.xx〜7.xx 程度。小数点以下だけ拾う不具合を避けるため整数部ごと拾う
+# 展示タイム・前検タイムは 6.xx〜7.xx 程度
 TIME_RE = re.compile(r"(?<![\d.])([5-8]\.\d{2})(?!\d)")
+
+# ==== 設定 ====
+COURSE_BONUS = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
+RANK_BONUS = {"A1": 1.2, "A2": 0.6, "B1": 0.0, "B2": -0.8}
+COURSE_RATE_W = 10.0   # コース別連対率が平均より10%高いと +1.0点
+STATS_DAYS = 30        # 連対率の集計に使う過去日数
 
 
 # ==== PURE-START (Streamlit非依存の処理) ====
-COURSE_BONUS = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
-RANK_BONUS = {"A1": 1.2, "A2": 0.6, "B1": 0.0, "B2": -0.8}
-
-
 def calc_power(win_rate, motor_rate, r_class, avg_st=0.17, zenken=None, tenji=None, course=1):
     st_bonus = (0.17 - avg_st) * 30.0
     zenken_bonus = (6.75 - zenken) * 15.0 if zenken is not None else 0.0
@@ -39,6 +41,39 @@ def calc_power(win_rate, motor_rate, r_class, avg_st=0.17, zenken=None, tenji=No
     c_bonus = COURSE_BONUS[course - 1] if 1 <= course <= 6 else COURSE_BONUS[0]
     power_raw = win_rate * 1.5 + motor_rate * 0.1 + r_bonus + st_bonus + zenken_bonus + tenji_bonus
     return power_raw, c_bonus
+
+
+def build_course_stats(result_list):
+    """parse_results()の結果リスト → 選手別・場別・全体の「コース別連対(2着以内)」集計"""
+    pl, ve, gl = {}, {}, {}
+
+    def add(d, k, hit):
+        n, h = d.get(k, (0, 0))
+        d[k] = (n + 1, h + hit)
+
+    for res in result_list:
+        for (jcd, _r), rr in res.items():
+            for v in rr["rows"].values():
+                c, f = v.get("course"), v.get("finish")
+                if c is None or f is None:
+                    continue
+                hit = 1 if f <= 2 else 0
+                add(pl, (v["toban"], c), hit)
+                add(ve, (jcd, c), hit)
+                add(gl, c, hit)
+    return {"player": pl, "venue": ve, "global": gl}
+
+
+def course_rate(stats, jcd, toban, course, m=10):
+    """(補正後の連対率, 全体平均, その選手の出走数)
+    全体平均 → 場 → 選手 の順に、出走数が少ないほど上位の平均に寄せる"""
+    gn, gh = stats["global"].get(course, (0, 0))
+    g = gh / gn if gn else 0.4
+    vn, vh = stats["venue"].get((jcd, course), (0, 0))
+    v = (vh + g * 20) / (vn + 20)
+    pn, ph = stats["player"].get((toban, course), (0, 0))
+    p = (ph + v * m) / (pn + m)
+    return p, g, pn
 
 
 def judge_race(scored):
@@ -57,12 +92,16 @@ def judge_race(scored):
     return verdict, b1_rank, gap, order[:3]
 
 
-def score_boats(boats, extra=None):
+def score_boats(boats, extra=None, jcd=None, stats=None):
     out = []
     for b in boats:
         ex = (extra or {}).get(b["waku"], {})
+        course = ex.get("course") or b["waku"]
         power, cb = calc_power(b["win"], b["motor"], b["cls"], 0.17, None,
-                               ex.get("tenji"), ex.get("course") or b["waku"])
+                               ex.get("tenji"), course)
+        if stats:
+            p, g, _ = course_rate(stats, jcd, b["toban"], course)
+            cb += (p - g) * COURSE_RATE_W
         out.append({"waku": b["waku"], "score": round(power + cb, 2)})
     return out
 
@@ -156,7 +195,7 @@ def parse_results(text):
         fin = int(m.group(1)) if m.group(1).isdigit() else None
         waku = int(m.group(2))
         rest = m.group(4)
-        row = {"finish": fin, "tenji": None, "course": None, "st": None}
+        row = {"toban": m.group(3), "finish": fin, "tenji": None, "course": None, "st": None}
         m2 = re.search(r"(\d{1,3})\s+(\d{1,3})\s+(\d\.\d{2})\s+([1-6])\s+(\S+)", rest)
         if m2:
             row["tenji"] = float(m2.group(3))
@@ -200,7 +239,7 @@ def get_session():
 
 
 def fetch_html(url):
-    """5分キャッシュ。スレッドから呼んでも安全。失敗時は例外(失敗は保存しない)"""
+    """5分キャッシュ。失敗時は例外(失敗は保存しない)"""
     cache = get_cache()
     hit = cache.get(url)
     if hit and time.time() - hit[0] < 300:
@@ -225,6 +264,45 @@ def fetch_soup(url):
         return BeautifulSoup(fetch_html(url), "html.parser")
     except Exception:
         return None
+
+
+def fetch_lzh_text(kind, d):
+    """kind: 'B'(番組表) / 'K'(競走成績)。無ければ None。1ファイルに全24場が入っている"""
+    url = f"https://www1.mbrace.or.jp/od2/{kind}/{d:%Y%m}/{kind.lower()}{d:%y%m%d}.lzh"
+    cache = get_cache()
+    hit = cache.get(url)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    try:
+        import lhafile
+    except Exception as e:
+        raise RuntimeError(f"lhafile が使えません(requirements.txt を確認): {e}")
+    r = get_session().get(url, timeout=30)
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    lz = lhafile.Lhafile(io.BytesIO(r.content))
+    text = lz.read(lz.namelist()[0]).decode("cp932", errors="replace")
+    cache[url] = (time.time(), text)
+    return text
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_course_stats(end_date, days=STATS_DAYS):
+    """end_date から過去 days 日分の競走成績を集計(コース別連対率の元データ)"""
+    dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
+
+    def one(d):
+        try:
+            t = fetch_lzh_text("K", d)
+            return parse_results(t) if t else None
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        res = [r for r in ex.map(one, dates) if r]
+    return build_course_stats(res), len(res)
 
 
 def get_tbodies(soup):
@@ -341,7 +419,7 @@ def get_raceresult_text(jcd, rno, date_str):
             f"3連単: {pay['3連単']}  |  2連単: {pay['2連単']}")
 
 
-def get_racelist(jcd, rno, date_str, zenken_map=None):
+def get_racelist(jcd, rno, date_str, zenken_map=None, stats=None):
     soup = fetch_soup(f"{BASE}/racelist?rno={rno}&jcd={jcd}&hd={date_str}")
     if soup is None:
         return None, ""
@@ -353,10 +431,7 @@ def get_racelist(jcd, rno, date_str, zenken_map=None):
         zenken_map = get_zenken_map(jcd, date_str)
     tenji_map, course_map, formation_str = get_beforeinfo(jcd, rno, date_str)
 
-    course_bonus = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
-    rank_bonus_map = {"A1": 1.2, "A2": 0.6, "B1": 0.0, "B2": -0.8}
     data = []
-
     for i, tbody in enumerate(tbodies[:6]):
         waku = i + 1
         row_all_txt = clean_str(tbody.get_text(" ", strip=True))
@@ -394,6 +469,13 @@ def get_racelist(jcd, rno, date_str, zenken_map=None):
                 motor_rate = float(nums_motor[0])
 
         power_raw, c_bonus = calc_power(win_rate, motor_rate, r_class, avg_st, zenken, tenji, actual_course)
+
+        rate_txt = "-"
+        if stats:
+            p, g, _ = course_rate(stats, jcd, toban, actual_course)
+            c_bonus += (p - g) * COURSE_RATE_W
+            rate_txt = f"{p * 100:.0f}%"
+
         data.append({
             "枠": waku,
             "展進": f"{actual_course}コ" if waku in course_map else "-",
@@ -405,6 +487,7 @@ def get_racelist(jcd, rno, date_str, zenken_map=None):
             "前検": f"{zenken:.2f}" if zenken is not None else "-",
             "平均ST": f"{avg_st:.2f}",
             "勝率": win_rate,
+            "コース連対率": rate_txt,
             "スコア": round(power_raw + c_bonus, 2),
         })
     return pd.DataFrame(data), formation_str
@@ -421,84 +504,10 @@ date_str = date.strftime("%Y%m%d")
 
 tabA, tabB, tab1, tab2 = st.tabs(["全場一括(速い)", "過去検証", "単レース予想", "全R一括(展示込み)"])
 
-with tab1:
-    rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
-    if st.button("予想を実行する", type="primary", use_container_width=True, key="single"):
-        with st.spinner("データ取得中..."):
-            with ThreadPoolExecutor(max_workers=3) as ex:
-                f_list = ex.submit(get_racelist, jcd, rno, date_str)
-                f_res = ex.submit(get_raceresult_text, jcd, rno, date_str)
-                df, formation_str = f_list.result()
-                result_text = f_res.result()
-        if df is None:
-            st.warning("データが見つかりませんでした。開催場・開催日・レース番号を確認してください。")
-        else:
-            ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
-            t1, t2, t3 = (int(ranked.loc[k, "枠"]) for k in range(3))
-            st.subheader("🎯 AI推奨フォーカス")
-            st.text(f"スタート展示 進入隊形: {formation_str}")
-            st.text(f"3連単 本線: {t1}-{t2}-{t3} / {t1}-{t3}-{t2}  |  "
-                    f"2連単 抑え: {t1}-{t2} / {t1}-{t3}")
-            st.subheader("📊 出走表スコア")
-            st.dataframe(ranked, use_container_width=True, hide_index=True)
-            st.subheader("🏁 レース結果")
-            st.info(result_text)
-
-with tab2:
-    st.caption("1号艇のスコア順位が低い・他艇との差が大きいレースを「飛び候補」として表示します。"
-               "展示情報は直前にならないと出ないので、レース直前に再実行すると精度が上がります。")
-    if st.button("12Rまとめて判定", type="primary", use_container_width=True, key="scan"):
-        zenken_map = get_zenken_map(jcd, date_str)
-        rows = []
-        bar = st.progress(0.0, text="取得中...")
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = [ex.submit(get_racelist, jcd, r, date_str, zenken_map) for r in range(1, 13)]
-            results = []
-            for k, f in enumerate(futs):
-                results.append(f.result())
-                bar.progress((k + 1) / 12)
-        for r, (df, _) in zip(range(1, 13), results):
-            if df is None:
-                rows.append({"R": f"{r}R", "判定": "データなし"})
-                continue
-            ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
-            b1 = df[df["枠"] == 1].iloc[0]
-            scored = [{"waku": int(x["枠"]), "score": float(x["スコア"])} for _, x in df.iterrows()]
-            verdict, b1_rank, gap, top3 = judge_race(scored)
-            top = " - ".join(str(w) for w in top3)
-            rows.append({
-                "R": f"{r}R", "判定": verdict, "1号艇": b1["選手名"], "級": b1["級"],
-                "1号艇順位": b1_rank, "トップとの差": gap, "AI上位3": top,
-            })
-        bar.empty()
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-
-
-def fetch_lzh_text(kind, d):
-    """kind: 'B'(番組表) / 'K'(競走成績)。無ければ None。1ファイルに全24場が入っている"""
-    url = f"https://www1.mbrace.or.jp/od2/{kind}/{d:%Y%m}/{kind.lower()}{d:%y%m%d}.lzh"
-    cache = get_cache()
-    hit = cache.get(url)
-    if hit and time.time() - hit[0] < 1800:
-        return hit[1]
-    try:
-        import lhafile
-    except Exception as e:
-        raise RuntimeError(f"lhafile が使えません(requirements.txt を確認): {e}")
-    r = get_session().get(url, timeout=30)
-    if r.status_code == 404:
-        return None
-    if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}")
-    lz = lhafile.Lhafile(io.BytesIO(r.content))
-    text = lz.read(lz.namelist()[0]).decode("cp932", errors="replace")
-    cache[url] = (time.time(), text)
-    return text
-
-
+# ---- 全場一括 ----
 with tabA:
     st.caption("番組表ファイル1つで全場・全レースを一度に判定します。展示タイム・平均STは入らない簡易版です。"
-               "気になるレースは「単レース予想」で展示込みに再判定してください。")
+               "コース別連対率は過去の成績から補正します。気になるレースは「単レース予想」で再判定してください。")
     if st.button("全場まとめて判定", type="primary", use_container_width=True, key="bulk"):
         try:
             with st.spinner("番組表を取得中..."):
@@ -509,17 +518,22 @@ with tabA:
         if text is None:
             st.warning("この日の番組表ファイルがまだありません(日付を確認してください)。")
         elif text:
+            with st.spinner(f"過去{STATS_DAYS}日分の成績を集計中(初回は少し時間がかかります)..."):
+                stats, n_days = load_course_stats(date - datetime.timedelta(days=1))
+            st.caption(f"コース別連対率: 過去{n_days}日分の成績で補正")
             program = parse_program(text)
             rows = []
             for (j, r), info in sorted(program.items()):
                 boats = info["boats"]
                 if len(boats) < 2 or not any(b["waku"] == 1 for b in boats):
                     continue
-                verdict, b1_rank, gap, top3 = judge_race(score_boats(boats))
+                verdict, b1_rank, gap, top3 = judge_race(score_boats(boats, jcd=j, stats=stats))
                 b1 = next(b for b in boats if b["waku"] == 1)
+                rate1 = course_rate(stats, j, b1["toban"], 1)[0]
                 rows.append({
                     "場": VENUES.get(j, j), "R": r, "締切": info["deadline"], "判定": verdict,
-                    "1号艇": b1["name"], "級": b1["cls"], "1号艇順位": b1_rank, "差": gap,
+                    "1号艇": b1["name"], "級": b1["cls"], "1C連対率": f"{rate1 * 100:.0f}%",
+                    "1号艇順位": b1_rank, "差": gap,
                     "AI上位3": "-".join(map(str, top3)),
                 })
             if not rows:
@@ -527,7 +541,8 @@ with tabA:
             else:
                 df_all = pd.DataFrame(rows)
                 # 締切時刻の早い順(時刻が無いものは最後)
-                df_all["_t"] = df_all["締切"].apply(lambda x: x.zfill(5) if re.fullmatch(r"\d{1,2}:\d{2}", x) else "99:99")
+                df_all["_t"] = df_all["締切"].apply(
+                    lambda x: x.zfill(5) if re.fullmatch(r"\d{1,2}:\d{2}", x) else "99:99")
                 df_all = df_all.sort_values(["_t", "場", "R"]).drop(columns="_t").reset_index(drop=True)
                 hot = df_all[df_all["判定"].str.startswith("🔥")]
                 st.subheader(f"🔥 1号艇が飛びそうなレース({len(hot)}件)")
@@ -535,9 +550,11 @@ with tabA:
                 with st.expander(f"全レース({len(df_all)}件)"):
                     st.dataframe(df_all, use_container_width=True, hide_index=True)
 
+# ---- 過去検証 ----
 with tabB:
     st.caption("選んだ開催日から過去にさかのぼって、判定が当たっていたかを競走成績で確認します。"
-               "今日はまだ成績ファイルがないので、開催日は昨日以前にしてください。")
+               "今日はまだ成績ファイルがないので、開催日は昨日以前にしてください。"
+               "連対率は検証期間より前の成績だけで集計するので、答え合わせは公平です。")
     days = st.slider("何日分を検証する?", 1, 10, 3)
     if st.button("検証する", type="primary", use_container_width=True, key="bt"):
         dates = [date - datetime.timedelta(days=i) for i in range(days)]
@@ -551,6 +568,10 @@ with tabB:
         with st.spinner("ファイルを取得中..."):
             with ThreadPoolExecutor(max_workers=4) as ex:
                 loaded = list(ex.map(load, dates))
+
+        with st.spinner(f"過去{STATS_DAYS}日分の成績を集計中..."):
+            stats, n_days = load_course_stats(min(dates) - datetime.timedelta(days=1))
+        st.caption(f"コース別連対率: 検証期間より前の{n_days}日分で補正")
 
         recs = []
         for d, tb, tk, err in loaded:
@@ -567,7 +588,8 @@ with tabB:
                 if not rr or len(rr["order"]) < 3 or not any(b["waku"] == 1 for b in boats):
                     continue
                 extra = {w: {"tenji": v["tenji"], "course": v["course"]} for w, v in rr["rows"].items()}
-                verdict, b1_rank, gap, top3 = judge_race(score_boats(boats, extra))
+                verdict, b1_rank, gap, top3 = judge_race(
+                    score_boats(boats, extra, jcd=key[0], stats=stats))
                 t1, t2, t3 = top3
                 actual = tuple(rr["order"][:3])
                 hit = actual in ((t1, t2, t3), (t1, t3, t2))
@@ -597,3 +619,59 @@ with tabB:
                        "検証は展示タイム・進入を使い、平均STは使っていません。")
             with st.expander("レース別の結果"):
                 st.dataframe(df, use_container_width=True, hide_index=True)
+
+# ---- 単レース予想 ----
+with tab1:
+    rno = st.selectbox("レース番号", range(1, 13), format_func=lambda x: f"{x}R")
+    if st.button("予想を実行する", type="primary", use_container_width=True, key="single"):
+        with st.spinner("データ取得中..."):
+            stats, _ = load_course_stats(date - datetime.timedelta(days=1))
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                f_list = ex.submit(get_racelist, jcd, rno, date_str, None, stats)
+                f_res = ex.submit(get_raceresult_text, jcd, rno, date_str)
+                df, formation_str = f_list.result()
+                result_text = f_res.result()
+        if df is None:
+            st.warning("データが見つかりませんでした。開催場・開催日・レース番号を確認してください。")
+        else:
+            ranked = df.sort_values(by="スコア", ascending=False).reset_index(drop=True)
+            t1, t2, t3 = (int(ranked.loc[k, "枠"]) for k in range(3))
+            st.subheader("🎯 AI推奨フォーカス")
+            st.text(f"スタート展示 進入隊形: {formation_str}")
+            st.text(f"3連単 本線: {t1}-{t2}-{t3} / {t1}-{t3}-{t2}  |  "
+                    f"2連単 抑え: {t1}-{t2} / {t1}-{t3}")
+            st.subheader("📊 出走表スコア")
+            st.dataframe(ranked, use_container_width=True, hide_index=True)
+            st.subheader("🏁 レース結果")
+            st.info(result_text)
+
+# ---- 全R一括(展示込み) ----
+with tab2:
+    st.caption("1号艇のスコア順位が低い・他艇との差が大きいレースを「飛び候補」として表示します。"
+               "展示情報は直前にならないと出ないので、レース直前に再実行すると精度が上がります。")
+    if st.button("12Rまとめて判定", type="primary", use_container_width=True, key="scan"):
+        zenken_map = get_zenken_map(jcd, date_str)
+        stats, _ = load_course_stats(date - datetime.timedelta(days=1))
+        rows = []
+        bar = st.progress(0.0, text="取得中...")
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(get_racelist, jcd, r, date_str, zenken_map, stats) for r in range(1, 13)]
+            results = []
+            for k, f in enumerate(futs):
+                results.append(f.result())
+                bar.progress((k + 1) / 12)
+        for r, (df, _) in zip(range(1, 13), results):
+            if df is None:
+                rows.append({"R": f"{r}R", "判定": "データなし"})
+                continue
+            b1 = df[df["枠"] == 1].iloc[0]
+            scored = [{"waku": int(x["枠"]), "score": float(x["スコア"])} for _, x in df.iterrows()]
+            verdict, b1_rank, gap, top3 = judge_race(scored)
+            rows.append({
+                "R": f"{r}R", "判定": verdict, "1号艇": b1["選手名"], "級": b1["級"],
+                "1C連対率": b1["コース連対率"],
+                "1号艇順位": b1_rank, "トップとの差": gap,
+                "AI上位3": " - ".join(str(w) for w in top3),
+            })
+        bar.empty()
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
