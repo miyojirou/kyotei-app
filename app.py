@@ -29,6 +29,7 @@ TIME_RE = re.compile(r"(?<![\d.])([5-8]\.\d{2})(?!\d)")
 COURSE_BONUS = [4.2, 1.3, 1.0, 0.8, 0.4, 0.2]
 RANK_BONUS = {"A1": 1.2, "A2": 0.6, "B1": 0.0, "B2": -0.8}
 COURSE_RATE_W = 10.0   # コース別連対率が平均より10%高いと +1.0点
+COURSE_WIN_W = 10.0    # コース別1着率が平均より10%高いと +1.0点
 STATS_DAYS = 30        # 連対率の集計に使う過去日数
 
 
@@ -44,12 +45,12 @@ def calc_power(win_rate, motor_rate, r_class, avg_st=0.17, zenken=None, tenji=No
 
 
 def build_course_stats(result_list):
-    """parse_results()の結果リスト → 選手別・場別・全体の「コース別連対(2着以内)」集計"""
+    """parse_results()の結果リスト → 選手別・場別・全体の「コース別(出走数, 2着以内, 1着)」集計"""
     pl, ve, gl = {}, {}, {}
 
-    def add(d, k, hit):
-        n, h = d.get(k, (0, 0))
-        d[k] = (n + 1, h + hit)
+    def add(d, k, f):
+        n, h2, h1 = d.get(k, (0, 0, 0))
+        d[k] = (n + 1, h2 + (1 if f <= 2 else 0), h1 + (1 if f == 1 else 0))
 
     for res in result_list:
         for (jcd, _r), rr in res.items():
@@ -57,23 +58,32 @@ def build_course_stats(result_list):
                 c, f = v.get("course"), v.get("finish")
                 if c is None or f is None:
                     continue
-                hit = 1 if f <= 2 else 0
-                add(pl, (v["toban"], c), hit)
-                add(ve, (jcd, c), hit)
-                add(gl, c, hit)
+                add(pl, (v["toban"], c), f)
+                add(ve, (jcd, c), f)
+                add(gl, c, f)
     return {"player": pl, "venue": ve, "global": gl}
 
 
+def _smoothed(stats, jcd, toban, course, idx, default, m=10):
+    """idx=1:連対率 / idx=2:1着率。全体平均 → 場 → 選手 の順に、出走数が少ないほど上位に寄せる。
+    戻り値: (補正後の率, 全体平均, その選手の出走数)"""
+    gv = stats["global"].get(course, (0, 0, 0))
+    g = gv[idx] / gv[0] if gv[0] else default
+    vv = stats["venue"].get((jcd, course), (0, 0, 0))
+    v = (vv[idx] + g * 20) / (vv[0] + 20)
+    pv = stats["player"].get((toban, course), (0, 0, 0))
+    p = (pv[idx] + v * m) / (pv[0] + m)
+    return p, g, pv[0]
+
+
 def course_rate(stats, jcd, toban, course, m=10):
-    """(補正後の連対率, 全体平均, その選手の出走数)
-    全体平均 → 場 → 選手 の順に、出走数が少ないほど上位の平均に寄せる"""
-    gn, gh = stats["global"].get(course, (0, 0))
-    g = gh / gn if gn else 0.4
-    vn, vh = stats["venue"].get((jcd, course), (0, 0))
-    v = (vh + g * 20) / (vn + 20)
-    pn, ph = stats["player"].get((toban, course), (0, 0))
-    p = (ph + v * m) / (pn + m)
-    return p, g, pn
+    """コース別連対率: (補正後, 全体平均, 出走数)"""
+    return _smoothed(stats, jcd, toban, course, 1, 0.4, m)
+
+
+def course_win(stats, jcd, toban, course, m=10):
+    """コース別1着率: (補正後, 全体平均, 出走数)"""
+    return _smoothed(stats, jcd, toban, course, 2, 0.17, m)
 
 
 def judge_race(scored):
@@ -101,7 +111,8 @@ def score_boats(boats, extra=None, jcd=None, stats=None):
                                ex.get("tenji"), course)
         if stats:
             p, g, _ = course_rate(stats, jcd, b["toban"], course)
-            cb += (p - g) * COURSE_RATE_W
+            w, wg, _ = course_win(stats, jcd, b["toban"], course)
+            cb += (p - g) * COURSE_RATE_W + (w - wg) * COURSE_WIN_W
         out.append({"waku": b["waku"], "score": round(power + cb, 2)})
     return out
 
@@ -470,11 +481,13 @@ def get_racelist(jcd, rno, date_str, zenken_map=None, stats=None):
 
         power_raw, c_bonus = calc_power(win_rate, motor_rate, r_class, avg_st, zenken, tenji, actual_course)
 
-        rate_txt = "-"
+        rate_txt, win_txt = "-", "-"
         if stats:
             p, g, _ = course_rate(stats, jcd, toban, actual_course)
-            c_bonus += (p - g) * COURSE_RATE_W
+            w, wg, _ = course_win(stats, jcd, toban, actual_course)
+            c_bonus += (p - g) * COURSE_RATE_W + (w - wg) * COURSE_WIN_W
             rate_txt = f"{p * 100:.0f}%"
+            win_txt = f"{w * 100:.0f}%"
 
         data.append({
             "枠": waku,
@@ -488,6 +501,7 @@ def get_racelist(jcd, rno, date_str, zenken_map=None, stats=None):
             "平均ST": f"{avg_st:.2f}",
             "勝率": win_rate,
             "コース連対率": rate_txt,
+            "コース1着率": win_txt,
             "スコア": round(power_raw + c_bonus, 2),
         })
     return pd.DataFrame(data), formation_str
@@ -530,9 +544,11 @@ with tabA:
                 verdict, b1_rank, gap, top3 = judge_race(score_boats(boats, jcd=j, stats=stats))
                 b1 = next(b for b in boats if b["waku"] == 1)
                 rate1 = course_rate(stats, j, b1["toban"], 1)[0]
+                win1 = course_win(stats, j, b1["toban"], 1)[0]
                 rows.append({
                     "場": VENUES.get(j, j), "R": r, "締切": info["deadline"], "判定": verdict,
                     "1号艇": b1["name"], "級": b1["cls"], "1C連対率": f"{rate1 * 100:.0f}%",
+                    "1C1着率": f"{win1 * 100:.0f}%",
                     "1号艇順位": b1_rank, "差": gap,
                     "AI上位3": "-".join(map(str, top3)),
                 })
@@ -669,7 +685,7 @@ with tab2:
             verdict, b1_rank, gap, top3 = judge_race(scored)
             rows.append({
                 "R": f"{r}R", "判定": verdict, "1号艇": b1["選手名"], "級": b1["級"],
-                "1C連対率": b1["コース連対率"],
+                "1C連対率": b1["コース連対率"], "1C1着率": b1["コース1着率"],
                 "1号艇順位": b1_rank, "トップとの差": gap,
                 "AI上位3": " - ".join(str(w) for w in top3),
             })
