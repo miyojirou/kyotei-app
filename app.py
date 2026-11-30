@@ -300,8 +300,9 @@ def fetch_lzh_text(kind, d):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def load_course_stats(end_date, days=STATS_DAYS):
-    """end_date から過去 days 日分の競走成績を集計(コース別連対率の元データ)"""
+def load_course_stats(end_date, days=STATS_DAYS, ver=2):
+    """end_date から過去 days 日分の競走成績を集計(コース別連対率の元データ)。
+    集計の形式を変えたら ver を上げる(古いキャッシュを使わせないため)"""
     dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
 
     def one(d):
